@@ -1,14 +1,36 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "quantumshield-animated-guacamole",
+  "main": "src/worker.js",
   "compatibility_date": "2026-06-09",
   "observability": {
     "enabled": true
   },
   "assets": {
-    "directory": "quantum-shield-website 2"
+    "directory": "quantum-shield-website 2",
+    "binding": "ASSETS"
   },
   "compatibility_flags": [
     "nodejs_compat"
+  ],
+  // Private storage for the password-protected manual at /manual.
+  // Upload manual.html (and optionally manual.pdf) in the Cloudflare dashboard.
+  // Credentials are Worker secrets (MANUAL_USER, MANUAL_PASSWORD), never committed.
+  "r2_buckets": [
+    {
+      "binding": "MANUAL_BUCKET",
+      "bucket_name": "quantumshield-manual"
+    }
+  ],
+  // Brute-force protection for the /manual sign-in form: 10 attempts per minute per IP.
+  "ratelimits": [
+    {
+      "name": "LOGIN_LIMITER",
+      "namespace_id": "4017",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    }
   ]
 }
