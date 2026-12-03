@@ -6,9 +6,12 @@
 // Nothing sensitive lives in this repository:
 //   - the document itself is an object in the private R2 bucket bound as
 //     MANUAL_BUCKET (keys: manual.html, and optionally manual.pdf);
-//   - the credentials are Worker secrets: MANUAL_USER and MANUAL_PASSWORD
+//   - the credentials are Worker secrets, one pair per reader:
+//     MANUAL_USER / MANUAL_PASSWORD for the first, then MANUAL_USER2 /
+//     MANUAL_PASSWORD2, MANUAL_USER3 / MANUAL_PASSWORD3, and so on
 //     (optionally MANUAL_SESSION_SECRET for extra key material).
-// If either secret is missing the area fails closed.
+//     Deleting a pair revokes that reader, including any open session.
+// If no complete pair is set the area fails closed.
 
 const COOKIE = "__Secure-qs_manual";
 const SESSION_TTL = 7 * 24 * 60 * 60; // seconds
@@ -41,7 +44,7 @@ async function handleManual(request, env, url) {
 
   if (url.pathname !== path) return redirect(path + url.search, 308);
 
-  if (!env.MANUAL_USER || !env.MANUAL_PASSWORD) {
+  if (accounts(env).length === 0) {
     return page(503, shell("Not available", `<p class="msg">This area hasn't been set up yet.</p>`));
   }
 
@@ -112,17 +115,21 @@ async function login(request, env, url) {
     return page(400, loginPage({ error: "Please enter your user ID and password." }));
   }
 
-  const [userOk, passOk] = await Promise.all([
-    safeEqual(user.toLowerCase(), String(env.MANUAL_USER).trim().toLowerCase()),
-    safeEqual(pass, String(env.MANUAL_PASSWORD)),
-  ]);
+  // Check every account, even after a match, so timing doesn't reveal which
+  // user IDs exist.
+  const name = user.toLowerCase();
+  let match = null;
+  for (const acct of accounts(env)) {
+    const [userOk, passOk] = await Promise.all([safeEqual(name, acct.user), safeEqual(pass, acct.pass)]);
+    if (userOk & passOk && !match) match = acct;
+  }
 
-  if (!(userOk & passOk) || !user || !pass) {
+  if (!match || !user || !pass) {
     await sleep(FAIL_DELAY_MS);
     return page(401, loginPage({ error: "That user ID and password don't match.", user }));
   }
 
-  const token = await makeToken(env);
+  const token = await makeToken(env, match);
   return redirect("/manual", 303, { "Set-Cookie": sessionCookie(token) });
 }
 
@@ -138,34 +145,54 @@ function isCrossSite(request, url) {
 
 // ---------------------------------------------------------------- sessions
 
-async function hmacKey(env) {
+// Every complete MANUAL_USER<n> / MANUAL_PASSWORD<n> pair. The slot is the
+// number on the end ("" for the unnumbered first pair).
+function accounts(env) {
+  const list = [];
+  for (const key of Object.keys(env)) {
+    const m = /^MANUAL_USER(\d{0,3})$/.exec(key);
+    if (!m) continue;
+    const slot = m[1];
+    const user = String(env[key] || "").trim().toLowerCase();
+    const pass = env["MANUAL_PASSWORD" + slot];
+    if (!user || !pass) continue;
+    list.push({ slot, user, pass: String(pass) });
+  }
+  return list;
+}
+
+async function hmacKey(env, acct) {
   const material = [
-    "qs-manual-v1",
+    "qs-manual-v2",
     env.MANUAL_SESSION_SECRET || "",
-    String(env.MANUAL_USER).trim().toLowerCase(),
-    String(env.MANUAL_PASSWORD),
+    acct.slot,
+    acct.user,
+    acct.pass,
   ].join("\u0000");
-  // Deriving the key from the password means changing it signs everyone out.
+  // Each reader gets their own key, derived from their own credentials, so
+  // changing or deleting one pair signs out only that reader.
   const raw = await crypto.subtle.digest("SHA-256", enc.encode(material));
   return crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
-async function makeToken(env) {
+async function makeToken(env, acct) {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL;
-  const sig = await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(`v1|${exp}`));
-  return `${exp}.${b64url(new Uint8Array(sig))}`;
+  const sig = await crypto.subtle.sign("HMAC", await hmacKey(env, acct), enc.encode(`v2|${exp}|${acct.slot}`));
+  return `${exp}.${acct.slot}.${b64url(new Uint8Array(sig))}`;
 }
 
 async function hasValidSession(request, env) {
   const token = readCookie(request.headers.get("Cookie"), COOKIE);
   if (!token) return false;
-  const m = /^(\d{9,12})\.([A-Za-z0-9_-]{43})$/.exec(token);
+  const m = /^(\d{9,12})\.(\d{0,3})\.([A-Za-z0-9_-]{43})$/.exec(token);
   if (!m) return false;
   const exp = Number(m[1]);
   if (exp < Math.floor(Date.now() / 1000)) return false;
-  const sig = fromB64url(m[2]);
+  const acct = accounts(env).find((a) => a.slot === m[2]);
+  if (!acct) return false;
+  const sig = fromB64url(m[3]);
   if (!sig) return false;
-  return crypto.subtle.verify("HMAC", await hmacKey(env), sig, enc.encode(`v1|${exp}`));
+  return crypto.subtle.verify("HMAC", await hmacKey(env, acct), sig, enc.encode(`v2|${exp}|${m[2]}`));
 }
 
 function sessionCookie(token) {

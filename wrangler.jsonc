@@ -15,7 +15,8 @@
   ],
   // Private storage for the password-protected manual at /manual.
   // Upload manual.html (and optionally manual.pdf) in the Cloudflare dashboard.
-  // Credentials are Worker secrets (MANUAL_USER, MANUAL_PASSWORD), never committed.
+  // Credentials are Worker secrets, never committed: MANUAL_USER / MANUAL_PASSWORD,
+  // plus MANUAL_USER2 / MANUAL_PASSWORD2, MANUAL_USER3 / ... for each extra reader.
   "r2_buckets": [
     {
       "binding": "MANUAL_BUCKET",
