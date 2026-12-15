@@ -20,3 +20,10 @@ Then in the Cloudflare dashboard, open **R2 → quantumshield-manual** and uploa
 The converter keys on the PDF's printed styles (fonts, sizes, colours, box
 fills). A new edition laid out the same way converts as-is. If the layout
 changes, adjust the constants at the top of `pdf2manual.py`.
+
+## SIA guide (`/manual/sia`)
+
+The Security Impact Analysis field guide and training is a standalone page,
+also kept only in R2 (never committed). Upload it to the bucket as
+`sia.html`. The Worker adds an "SIA" button to the manual's top bar and a link
+at the top of its contents sidebar, so `manual.html` does not need rebuilding.

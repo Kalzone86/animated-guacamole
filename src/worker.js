@@ -5,7 +5,8 @@
 //
 // Nothing sensitive lives in this repository:
 //   - the document itself is an object in the private R2 bucket bound as
-//     MANUAL_BUCKET (keys: manual.html, and optionally manual.pdf);
+//     MANUAL_BUCKET (keys: manual.html, optionally manual.pdf, and
+//     sia.html for the SIA guide at /manual/sia);
 //   - the credentials are Worker secrets, one pair per reader:
 //     MANUAL_USER / MANUAL_PASSWORD for the first, then MANUAL_USER2 /
 //     MANUAL_PASSWORD2, MANUAL_USER3 / MANUAL_PASSWORD3, and so on
@@ -17,6 +18,7 @@ const COOKIE = "__Secure-qs_manual";
 const SESSION_TTL = 7 * 24 * 60 * 60; // seconds
 const HTML_KEY = "manual.html";
 const PDF_KEY = "manual.pdf";
+const SIA_KEY = "sia.html"; // SIA field guide + training, served at /manual/sia
 const PDF_NAME = "RMF_Authorization_Field_Manual_2nd_Edition.pdf";
 const FAIL_DELAY_MS = 900;
 
@@ -68,7 +70,16 @@ async function handleManual(request, env, url) {
       const note = url.searchParams.has("signedout") ? "You've been signed out." : "";
       return page(200, loginPage({ note }));
     }
-    return serveObject(env, HTML_KEY, {
+    const res = await serveObject(env, HTML_KEY, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": DOC_CSP,
+    });
+    return res.status === 200 ? withSiaLink(res) : res;
+  }
+
+  if (path === "/manual/sia") {
+    if (!authed) return redirect("/manual", 303);
+    return serveObject(env, SIA_KEY, {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": DOC_CSP,
     });
@@ -262,10 +273,31 @@ const SHELL_CSP =
   "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; " +
   "img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
+// Adds an "SIA" entry to the manual's top bar and contents sidebar, so the SIA
+// guide is one click away without rebuilding manual.html from the PDF.
+const SIA_SIDE_LINK =
+  `<a href="/manual/sia" style="display:block;margin:0 0 14px;padding:10px 12px;border-radius:8px;` +
+  `background:#0f2742;color:#fff;text-decoration:none;font-weight:700;font-size:14px;line-height:1.3">` +
+  `SIA Field Guide &amp; Training &rarr;<span style="display:block;font-weight:400;font-size:12px;opacity:.8">` +
+  `Security impact analysis reviews: checks, shortfalls, walkthrough</span></a>`;
+const SIA_BAR_LINK = `<a class="btn" href="/manual/sia" title="Security Impact Analysis guide and training">SIA</a>`;
+
+function withSiaLink(res) {
+  const h = new Headers(res.headers);
+  h.delete("Content-Length");
+  const out = new Response(res.body, { status: res.status, headers: h });
+  return new HTMLRewriter()
+    .on("aside#side", { element(el) { el.prepend(SIA_SIDE_LINK, { html: true }); } })
+    .on("header.bar a.brand", { element(el) { el.after(SIA_BAR_LINK, { html: true }); } })
+    .transform(out);
+}
+
 async function serveObject(env, key, headers) {
   const obj = env.MANUAL_BUCKET ? await env.MANUAL_BUCKET.get(key) : null;
   if (!obj) {
-    const what = key === PDF_KEY ? "The PDF version hasn't been uploaded yet." : "The manual hasn't been uploaded yet.";
+    const what = key === PDF_KEY ? "The PDF version hasn't been uploaded yet."
+      : key === SIA_KEY ? "The SIA guide hasn't been uploaded yet."
+      : "The manual hasn't been uploaded yet.";
     return page(404, shell("Not uploaded yet", `<p class="msg">${what}</p><p class="msg"><a href="/manual/logout">Sign out</a></p>`));
   }
   const h = new Headers({ ...BASE_HEADERS, ...headers });
