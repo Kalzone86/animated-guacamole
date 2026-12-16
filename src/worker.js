@@ -6,7 +6,8 @@
 // Nothing sensitive lives in this repository:
 //   - the document itself is an object in the private R2 bucket bound as
 //     MANUAL_BUCKET (keys: manual.html, optionally manual.pdf, and
-//     sia.html for the SIA guide at /manual/sia);
+//     sia.html for the SIA guide at /manual/sia, and acronyms.html for the
+//     acronym dictionary at /manual/acronyms);
 //   - the credentials are Worker secrets, one pair per reader:
 //     MANUAL_USER / MANUAL_PASSWORD for the first, then MANUAL_USER2 /
 //     MANUAL_PASSWORD2, MANUAL_USER3 / MANUAL_PASSWORD3, and so on
@@ -19,6 +20,7 @@ const SESSION_TTL = 7 * 24 * 60 * 60; // seconds
 const HTML_KEY = "manual.html";
 const PDF_KEY = "manual.pdf";
 const SIA_KEY = "sia.html"; // SIA field guide + training, served at /manual/sia
+const ACRO_KEY = "acronyms.html"; // acronym dictionary, served at /manual/acronyms
 const PDF_NAME = "RMF_Authorization_Field_Manual_2nd_Edition.pdf";
 const FAIL_DELAY_MS = 900;
 
@@ -80,6 +82,14 @@ async function handleManual(request, env, url) {
   if (path === "/manual/sia") {
     if (!authed) return redirect("/manual", 303);
     return serveObject(env, SIA_KEY, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": DOC_CSP,
+    });
+  }
+
+  if (path === "/manual/acronyms") {
+    if (!authed) return redirect("/manual", 303);
+    return serveObject(env, ACRO_KEY, {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": DOC_CSP,
     });
@@ -280,14 +290,20 @@ const SIA_SIDE_LINK =
   `background:#0f2742;color:#fff;text-decoration:none;font-weight:700;font-size:14px;line-height:1.3">` +
   `SIA Field Guide &amp; Training &rarr;<span style="display:block;font-weight:400;font-size:12px;opacity:.8">` +
   `Security impact analysis reviews: checks, shortfalls, walkthrough</span></a>`;
-const SIA_BAR_LINK = `<a class="btn" href="/manual/sia" title="Security Impact Analysis guide and training">SIA</a>`;
+const SIA_BAR_LINK =
+  `<a class="btn" href="/manual/sia" title="Security Impact Analysis guide and training">SIA</a>` +
+  `<a class="btn" href="/manual/acronyms" title="Acronym dictionary">Acronyms</a>`;
+const ACRO_SIDE_LINK =
+  `<a href="/manual/acronyms" style="display:block;margin:0 0 14px;padding:8px 12px;border-radius:8px;` +
+  `border:1px solid #c9d0d8;color:#123c68;text-decoration:none;font-weight:700;font-size:14px">` +
+  `Acronym Dictionary &rarr;</a>`;
 
 function withSiaLink(res) {
   const h = new Headers(res.headers);
   h.delete("Content-Length");
   const out = new Response(res.body, { status: res.status, headers: h });
   return new HTMLRewriter()
-    .on("aside#side", { element(el) { el.prepend(SIA_SIDE_LINK, { html: true }); } })
+    .on("aside#side", { element(el) { el.prepend(SIA_SIDE_LINK + ACRO_SIDE_LINK, { html: true }); } })
     .on("header.bar a.brand", { element(el) { el.after(SIA_BAR_LINK, { html: true }); } })
     .transform(out);
 }
@@ -297,6 +313,7 @@ async function serveObject(env, key, headers) {
   if (!obj) {
     const what = key === PDF_KEY ? "The PDF version hasn't been uploaded yet."
       : key === SIA_KEY ? "The SIA guide hasn't been uploaded yet."
+      : key === ACRO_KEY ? "The acronym dictionary hasn't been uploaded yet."
       : "The manual hasn't been uploaded yet.";
     return page(404, shell("Not uploaded yet", `<p class="msg">${what}</p><p class="msg"><a href="/manual/logout">Sign out</a></p>`));
   }
